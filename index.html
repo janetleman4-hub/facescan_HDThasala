@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบเช็คชื่อด้วยใบหน้า</title>
+    <!-- โหลด Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- โหลด face-api.js -->
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+
+    <style>
+        /* สไตล์สำหรับวิดีโอและ Canvas */
+        #video, #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover; /* ให้วิดีโอเต็มพื้นที่ */
+        }
+        #video-container {
+            position: relative;
+            width: 100%;
+            padding-top: 75%; /* 4:3 Aspect Ratio */
+            overflow: hidden;
+            border-radius: 0.5rem; /* rounded-lg */
+            background-color: #333;
+        }
+
+        /* สไตล์สำหรับกล่องสถานะ */
+        .status-box {
+            transition: all 0.3s ease;
+        }
+        .status-loading {
+            background-color: #fde047; /* bg-yellow-300 */
+            color: #422006; /* text-yellow-900 */
+        }
+        .status-ready {
+            background-color: #86efac; /* bg-green-300 */
+            color: #064e3b; /* text-green-900 */
+        }
+        .status-error {
+            background-color: #fca5a5; /* bg-red-400 */
+            color: #7f1d1d; /* text-red-900 */
+        }
+        .status-info {
+            background-color: #93c5fd; /* bg-blue-300 */
+            color: #1e3a8a; /* text-blue-900 */
+        }
+
+        /* สไตล์สำหรับเรืองแสง */
+        @keyframes glow {
+            0%, 100% { box-shadow: 0 0 5px #0ea5e9, 0 0 10px #0ea5e9; }
+            50% { box-shadow: 0 0 20px #0ea5e9, 0 0 30px #0ea5e9; }
+        }
+        .glow-warning {
+            animation: glow 1.5s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans antialiased text-gray-800">
+
+    <div class="container mx-auto p-4 md:p-8 max-w-6xl">
+        
+        <header class="mb-8">
+            <h1 class="text-4xl font-bold text-center text-blue-600">ระบบเช็คชื่อด้วยใบหน้า</h1>
+            <p class="text-center text-lg text-gray-600 mt-2">(Face Recognition Attendance System)</p>
+        </header>
+
+        <!-- กล่องสถานะ -->
+        <div id="statusBox" class="status-box status-loading p-4 rounded-lg text-center font-semibold mb-6 shadow-md">
+            <span id="statusText">กำลังโหลดโมเดล AI... (อาจใช้เวลาสักครู่)</span>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+
+            <!-- ส่วนที่ 1: การลงทะเบียน (ซ้าย) -->
+            <div id="register-container" class="bg-white p-6 rounded-lg shadow-lg border-t-4 border-blue-500 transition-all duration-300">
+                <h2 class="text-2xl font-bold mb-4 text-blue-700 border-b pb-2">1. ลงทะเบียนใบหน้า (ครั้งเดียว)</h2>
+                
+                <div class="space-y-4">
+                    <div>
+                        <label for="nameInput" class="block text-sm font-medium text-gray-700 mb-1">ชื่อ-สกุล:</label>
+                        <input type="text" id="nameInput" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="เช่น สมชาย ใจดี">
+                    </div>
+                    <div>
+                        <label for="phoneInput" class="block text-sm font-medium text-gray-700 mb-1">เบอร์มือถือ:</label>
+                        <input type="tel" id="phoneInput" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="เช่น 0812345678">
+                    </div>
+
+                    <button id="registerButton" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-transform transform active:scale-95 disabled:bg-gray-400" disabled>
+                        <span id="registerButtonText">รอโมเดล AI...</span>
+                    </button>
+                    <p class="text-xs text-gray-500 text-center">**กรุณามองกล้องตรงๆ และตรวจสอบให้มีแสงสว่างเพียงพอ</p>
+                </div>
+            </div>
+
+            <!-- ส่วนที่ 2: วิดีโอและการตรวจจับ (ขวา) -->
+            <div class="bg-white p-6 rounded-lg shadow-lg border-t-4 border-teal-500">
+                <h2 class="text-2xl font-bold mb-4 text-teal-700 border-b pb-2">2. กล้องและบันทึกการเข้างาน</h2>
+                
+                <!-- Video Stream -->
+                <div id="video-container" class="shadow-inner">
+                    <video id="video" autoplay muted playsinline></video>
+                    <canvas id="overlay"></canvas>
+                </div>
+            </div>
+
+            <!-- ส่วนที่ 3: บันทึกการเข้างาน (อยู่ล่างสุด) -->
+            <div class="lg:col-span-2 bg-white p-6 rounded-lg shadow-lg">
+                <h2 class="text-2xl font-bold mb-4 text-gray-700">บันทึกการเข้างาน (Attendance Log)</h2>
+                <div id="attendanceLog" class="h-64 overflow-y-auto border border-gray-200 rounded-md p-4 bg-gray-50 divide-y divide-gray-200">
+                    <!-- รายการเช็คชื่อจะถูกเพิ่มที่นี่ -->
+                    <p class="text-gray-500 text-center italic">ยังไม่มีการเช็คชื่อ...</p>
+                </div>
+            </div>
+
+        </div> <!-- ปิด Grid -->
+
+    </div> <!-- ปิด Container -->
+
+    <script>
+        // --- 1. การตั้งค่าและตัวแปรสำคัญ ---
+
+        // URL สำหรับ Google Apps Script (ฝังค่าถาวร)
+        const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzsIrH147Tal2IrMIEQHtH2GfWxx5mB4NLhQMZKLRP9BQt5HoAq5rPDLokBk-hGOKiK/exec';
+
+        // URL สำหรับโหลดโมเดล AI ของ face-api.js
+        const MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@0.22.2/weights';
+
+        // DOM Elements (ส่วนประกอบหน้าเว็บ)
+        const video = document.getElementById('video');
+        const overlay = document.getElementById('overlay');
+        const statusText = document.getElementById('statusText');
+        const statusBox = document.getElementById('statusBox');
+        const nameInput = document.getElementById('nameInput');
+        const phoneInput = document.getElementById('phoneInput');
+        const registerButton = document.getElementById('registerButton');
+        const registerButtonText = document.getElementById('registerButtonText');
+        const attendanceLog = document.getElementById('attendanceLog');
+        const registerContainer = document.getElementById('register-container');
+
+        // ตัวแปรสำหรับ AI และการจดจำใบหน้า
+        let labeledFaceDescriptors = null; // "ลายพิมพ์ใบหน้า" ที่ลงทะเบียนแล้ว (จะถูกโหลดจาก Google Sheet)
+        let faceMatcher = null; // "สมอง" AI ที่ใช้เปรียบเทียบใบหน้า
+        let lastDetectionTime = {}; // ใช้สำหรับหน่วงเวลาเช็คชื่อซ้ำ
+        const CHECK_IN_COOLDOWN = 1000 * 60 * 5; // หน่วงเวลา 5 นาที (มิลลิวินาที * วินาที * นาที)
+
+        // --- 2. ฟังก์ชันหลัก: เริ่มต้นระบบ ---
+
+        async function startApp() {
+            try {
+                // 1. โหลดโมเดล AI
+                updateStatus('กำลังโหลดโมเดล AI...', 'loading');
+                await Promise.all([
+                    faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),       // ตรวจจับใบหน้า (เร็ว)
+                    faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),     // ตรวจจับจุดบนใบหน้า (ตา จมูก ปาก)
+                    faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),    // สร้าง "ลายพิมพ์ใบหน้า" (Descriptor)
+                    faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL)         // โมเดลสำรอง (ถ้า tinyFaceDetector ไม่ได้ผล)
+                ]);
+
+                // 2. โหลดข้อมูลผู้ใช้ที่ลงทะเบียนไว้ (จาก Google Sheet)
+                await loadRegisteredUsers();
+
+                // 3. เริ่มต้นกล้อง
+                updateStatus('กำลังเปิดกล้อง...', 'loading');
+                const stream = await navigator.mediaDevices.getUserMedia({ video: {} });
+                video.srcObject = stream;
+
+                // 4. เมื่อกล้องพร้อม, เริ่มการตรวจจับ
+                video.addEventListener('play', () => {
+                    setupCanvas();
+                    startFaceDetection();
+                });
+
+            } catch (err) {
+                console.error('เกิดข้อผิดพลาดในการโหลดโมเดลหรือกล้อง:', err);
+                updateStatus(`เกิดข้อผิดพลาด: ${err.message}`, 'error');
+            }
+        }
+
+        // --- 3. ฟังก์ชันการตั้งค่าและการตรวจจับ ---
+
+        function setupCanvas() {
+            // ตั้งค่า Canvas ให้มีขนาดเท่ากับวิดีโอ
+            const displaySize = { width: video.clientWidth, height: video.clientHeight };
+            faceapi.matchDimensions(overlay, displaySize);
+            
+            // ล้าง Log เริ่มต้น
+            if (attendanceLog.querySelector('.text-gray-500')) {
+                attendanceLog.innerHTML = '';
+            }
+        }
+
+        function startFaceDetection() {
+            // ฟังก์ชันที่ทำงานวนซ้ำเพื่อตรวจจับใบหน้า
+            setInterval(async () => {
+                if (!video.paused && !video.ended) {
+                    const displaySize = { width: video.clientWidth, height: video.clientHeight };
+                    
+                    // ตรวจจับใบหน้าทั้งหมดในเฟรม
+                    const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+                        .withFaceLandmarks()
+                        .withFaceDescriptors();
+
+                    // ปรับขนาดผลลัพธ์ให้ตรงกับ Canvas
+                    const resizedDetections = faceapi.resizeResults(detections, displaySize);
+                    
+                    // ล้าง Canvas เก่า
+                    overlay.getContext('2d').clearRect(0, 0, overlay.width, overlay.height);
+
+                    let hasUnknownFace = false;
+
+                    // วาดกรอบและเช็คชื่อ
+                    for (const detection of resizedDetections) {
+                        let label = 'Unknown (กรุณาลงทะเบียน)';
+                        let color = 'red';
+                        let bestMatch = null;
+
+                        // ถ้า "สมอง" AI พร้อม (มีคนลงทะเบียนแล้ว)
+                        if (faceMatcher) {
+                            bestMatch = faceMatcher.findBestMatch(detection.descriptor);
+                            
+                            // ถ้าเจอคนที่รู้จัก (และค่าความต่างน้อยกว่า 0.5)
+                            if (bestMatch && bestMatch.label !== 'unknown') {
+                                label = `${bestMatch.label} (${(1 - bestMatch.distance).toFixed(2)})`; // แสดงชื่อและ % ความมั่นใจ
+                                color = 'cyan';
+                                
+                                // ทำการเช็คชื่อ
+                                logAttendance(bestMatch.label);
+                            } else {
+                                hasUnknownFace = true;
+                            }
+                        } else {
+                            hasUnknownFace = true;
+                        }
+
+                        // วาดกรอบรอบใบหน้า
+                        const drawBox = new faceapi.draw.DrawBox(detection.detection.box, { label, boxColor: color });
+                        drawBox.draw(overlay);
+                    }
+
+                    // ถ้าเจอหน้าคนที่ไม่รู้จัก (หรือยังไม่มีใครลงทะเบียน)
+                    if (hasUnknownFace) {
+                        registerContainer.classList.add('glow-warning'); // ให้กล่องลงทะเบียนเรืองแสง
+                    } else {
+                        registerContainer.classList.remove('glow-warning');
+                    }
+                }
+            }, 200); // ตรวจจับทุก 200 มิลลิวินาที
+        }
+
+        // --- 4. ฟังก์ชันการลงทะเบียนใบหน้า (ข้อ 1) ---
+
+        async function handleRegistration() {
+            const name = nameInput.value;
+            const phone = phoneInput.value;
+
+            // 1. ตรวจสอบข้อมูล
+            if (!name || !phone) {
+                updateStatus('กรุณากรอกชื่อและเบอร์มือถือให้ครบถ้วน', 'error');
+                return;
+            }
+
+            // 2. ตรวจสอบว่ากล้องพร้อม
+            if (video.readyState < 3) {
+                updateStatus('กล้องยังไม่พร้อม, กรุณารอสักครู่', 'error');
+                return;
+            }
+
+            updateStatus('กำลังประมวลผลใบหน้า... กรุณามองกล้องนิ่งๆ', 'loading');
+            registerButton.disabled = true;
+            registerButtonText.innerText = 'กำลังบันทึก...';
+
+            try {
+                // 3. จับภาพและตรวจจับใบหน้า
+                const detection = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+                    .withFaceLandmarks()
+                    .withFaceDescriptor();
+
+                if (!detection) {
+                    updateStatus('ไม่พบใบหน้า, กรุณาลองใหม่อีกครั้ง', 'error');
+                    registerButton.disabled = false;
+                    registerButtonText.innerText = 'ลงทะเบียนใบหน้า';
+                    return;
+                }
+
+                // 4. ได้ "ลายพิมพ์ใบหน้า" (Descriptor)
+                const descriptor = detection.descriptor;
+                
+                // 5. จับภาพนิ่ง (Snapshot) เพื่อส่งไป Google Sheet
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                canvas.getContext('2d').drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
+                const imageBase64 = canvas.toDataURL('image/jpeg', 0.8); // บีบอัดเล็กน้อย
+
+                // 6. ส่งข้อมูลไป Google Sheet
+                updateStatus('กำลังบันทึกข้อมูล... (1/2)', 'loading');
+                await sendRegistrationToGoogleSheet(name, phone, imageBase64, descriptor);
+
+                // 7. อัปเดต "สมอง" AI (ในเครื่อง) ทันที
+                updateStatus('กำลังอัปเดตระบบจดจำ... (2/2)', 'loading');
+                
+                // สร้าง LabeledFaceDescriptors
+                const newEntry = new faceapi.LabeledFaceDescriptors(
+                    JSON.stringify({ name: name, phone: phone }), // เก็บชื่อและเบอร์เป็น JSON string
+                    [descriptor]
+                );
+
+                // เพิ่มเข้าใน "สมอง" AI ที่มีอยู่
+                if (labeledFaceDescriptors) {
+                    labeledFaceDescriptors.push(newEntry);
+                } else {
+                    labeledFaceDescriptors = [newEntry];
+                }
+                
+                // สร้างตัวเปรียบเทียบ (FaceMatcher) ใหม่
+                // *** นี่คือจุดแก้ไขสำคัญ: ใช้ 0.5 เพื่อความแม่นยำ ***
+                faceMatcher = new faceapi.FaceMatcher(labeledFaceDescriptors, 0.5);
+
+                updateStatus(`ลงทะเบียน ${name} สำเร็จ!`, 'ready');
+                nameInput.value = '';
+                phoneInput.value = '';
+
+            } catch (err) {
+                console.error('เกิดข้อผิดพลาด أثناءการลงทะเบียน:', err);
+                updateStatus(`ลงทะเบียนไม่สำเร็จ: ${err.message}`, 'error');
+            } finally {
+                registerButton.disabled = false;
+                registerButtonText.innerText = 'ลงทะเบียนใบหน้า';
+            }
+        }
+
+        // --- 5. ฟังก์ชันการเช็คชื่อ (ข้อ 2) ---
+
+        function logAttendance(labelJson) {
+            const now = new Date();
+            let user;
+
+            try {
+                user = JSON.parse(labelJson); // แปลง JSON string กลับเป็น Object
+            } catch (e) {
+                console.error('ไม่สามารถ Parse JSON จาก Label:', labelJson);
+                return; // ถ้า Label ไม่ใช่ JSON ที่ถูกต้อง, ให้ยกเลิก
+            }
+
+            const name = user.name;
+            const phone = user.phone;
+            
+            // 1. ตรวจสอบ Cooldown (หน่วงเวลา)
+            const lastCheckIn = lastDetectionTime[name] || 0;
+            if (now.getTime() - lastCheckIn < CHECK_IN_COOLDOWN) {
+                return; // ถ้ายังไม่ถึงเวลา, ไม่ต้องทำอะไร
+            }
+
+            // 2. อัปเดตเวลาล่าสุด
+            lastDetectionTime[name] = now.getTime();
+            
+            // 3. แสดงผลบนหน้าจอ
+            const timeString = now.toLocaleTimeString('th-TH');
+            const dateString = now.toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: 'numeric' });
+
+            const logEntry = document.createElement('div');
+            logEntry.className = 'py-3';
+            logEntry.innerHTML = `
+                <p class="font-semibold text-teal-700">${name} (${phone})</p>
+                <p class="text-sm text-gray-600">เวลา: <span class="font-medium">${timeString}</span> | วันที่: <span class="font-medium">${dateString}</span></p>
+            `;
+            
+            // เพิ่มรายการใหม่ที่ด้านบน
+            if (attendanceLog.firstChild) {
+                attendanceLog.insertBefore(logEntry, attendanceLog.firstChild);
+            } else {
+                attendanceLog.innerHTML = ''; // ล้างข้อความ "ยังไม่มีการเช็คชื่อ"
+                attendanceLog.appendChild(logEntry);
+            }
+            
+            // 4. ส่งข้อมูลไป Google Sheet (แบบ "ยิงแล้วลืม")
+            sendAttendanceToGoogleSheet(name, phone, now);
+        }
+
+        // --- 6. ฟังก์ชันการสื่อสารกับ GOOGLE SHEETS ---
+
+        // 6.1 โหลดข้อมูลผู้ใช้ทั้งหมดตอนเริ่ม
+        async function loadRegisteredUsers() {
+            updateStatus('กำลังโหลดข้อมูลผู้ใช้จาก Google Sheet...', 'loading');
+
+            try {
+                // 1. ตรวจสอบ URL
+                if (!GOOGLE_SCRIPT_URL || !GOOGLE_SCRIPT_URL.startsWith('https://script.google.com/')) {
+                    throw new Error("URL ของ Google Script ไม่ถูกต้อง");
+                }
+
+                // 2. ส่งคำขอ (GET) ไปที่ Apps Script (เพื่อเรียก doGet)
+                const response = await fetch(GOOGLE_SCRIPT_URL);
+                if (!response.ok) {
+                    // พยายามอ่านข้อความ Error ที่ Apps Script ส่งกลับมา
+                    const errorBody = await response.text();
+                    throw new Error(`ไม่สามารถโหลดข้อมูล: ${response.statusText} (${errorBody})`);
+                }
+
+                const data = await response.json();
+
+                // 3. ตรวจสอบข้อมูลที่ได้
+                if (!data.success) {
+                    // แสดง Error ที่ Apps Script ส่งกลับมา (เช่น "โครงสร้างชีตผิด")
+                    throw new Error(data.message || 'Apps Script ส่งข้อมูลกลับมาไม่สำเร็จ');
+                }
+
+                const users = data.users;
+
+                // 4. ตรวจสอบว่ามีผู้ใช้หรือไม่
+                if (!users || users.length === 0) {
+                    updateStatus('พร้อมใช้งาน (ยังไม่มีผู้ใช้ลงทะเบียน)', 'ready');
+                    registerButton.disabled = false;
+                    registerButtonText.innerText = 'ลงทะเบียนใบหน้า';
+                    return; // ไม่มีข้อมูล, ไม่ต้องทำอะไรต่อ
+                }
+
+                // 5. แปลงข้อมูลที่โหลดมา ให้เป็น "ลายพิมพ์ใบหน้า" (LabeledFaceDescriptors)
+                labeledFaceDescriptors = users.map(user => {
+                    // แปลง String Descriptor (ที่เก็บใน Sheet) กลับเป็น Float32Array
+                    const descriptor = new Float32Array(Object.values(user.descriptor));
+                    
+                    // สร้าง Label เป็น JSON string (เพื่อเก็บทั้งชื่อและเบอร์)
+                    const label = JSON.stringify({ name: user.name, phone: user.phone });
+
+                    return new faceapi.LabeledFaceDescriptors(label, [descriptor]);
+                });
+
+                // 6. สร้าง "สมอง" AI (FaceMatcher)
+                // *** นี่คือจุดแก้ไขสำคัญ: ใช้ 0.5 เพื่อความแม่นยำ ***
+                faceMatcher = new faceapi.FaceMatcher(labeledFaceDescriptors, 0.5);
+
+                updateStatus(`โหลดข้อมูลผู้ใช้ ${users.length} คน สำเร็จ! ระบบพร้อมเช็คชื่อ`, 'ready');
+                registerButton.disabled = false;
+                registerButtonText.innerText = 'ลงทะเบียนใบหน้า';
+
+            } catch (err) {
+                console.error('เกิดข้อผิดพลาดในการโหลดข้อมูลผู้ใช้:', err);
+                
+                // แสดงข้อความ Error ที่เราสร้างเอง หรือข้อความที่ Apps Script ส่งกลับมา
+                const errorMessage = err.message.includes('structure is incorrect') 
+                    ? `Error: ${err.message}. กรุณาตรวจสอบคอลัมน์ใน Google Sheet (ต้องมี Name, Phone, Image, Descriptor)`
+                    : `โหลดข้อมูลผู้ใช้ไม่สำเร็จ: ${err.message}`;
+
+                updateStatus(errorMessage, 'error');
+                
+                // ยังคงเปิดปุ่มลงทะเบียน แม้ว่าโหลดไม่สำเร็จ (เผื่อเป็นการลงทะเบียนครั้งแรก)
+                registerButton.disabled = false;
+                registerButtonText.innerText = 'ลงทะเบียนใบหน้า (Offline)';
+            }
+        }
+
+        // 6.2 ส่งข้อมูลการลงทะเบียน (POST)
+        async function sendRegistrationToGoogleSheet(name, phone, imageBase64, descriptor) {
+            
+            // แปลง Descriptor (Float32Array) ให้เป็น Object ธรรมดาเพื่อส่ง JSON
+            const descriptorObject = Array.from(descriptor);
+
+            const payload = {
+                action: 'register',
+                name: name,
+                phone: phone,
+                image: imageBase64,
+                descriptor: descriptorObject
+            };
+
+            try {
+                // ใช้วิธี "no-cors" เพื่อแก้ปัญหา CORS (ยิงแล้วลืม)
+                // เราจะไม่รู้ว่ามันสำเร็จจริงๆ หรือไม่ แต่จะช่วยให้ไม่ติด Error 'Failed to fetch'
+                await fetch(GOOGLE_SCRIPT_URL, {
+                    method: 'POST',
+                    mode: 'no-cors', // <-- แก้ไขปัญหา CORS
+                    cache: 'no-cache',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(payload)
+                });
+                
+                // เนื่องจากเป็น no-cors, เราจะ "สมมติ" ว่าสำเร็จถ้าไม่เกิด Error ทันที
+                console.log('ส่งข้อมูลลงทะเบียนไปที่ Google Sheet แล้ว (แบบ no-cors)');
+
+            } catch (err) {
+                console.error('Error (no-cors) saving registration:', err);
+                // แม้จะ Error, เราก็ยังทำงานต่อในเครื่องได้ (แต่อาจจะเตือนผู้ใช้)
+                updateStatus('ลงทะเบียนในเครื่องสำเร็จ (แต่ส่งไป Google Sheet ไม่ได้)', 'error');
+            }
+        }
+        
+        // 6.3 ส่งข้อมูลการเช็คชื่อ (POST)
+        function sendAttendanceToGoogleSheet(name, phone, timestamp) {
+            const payload = {
+                action: 'check-in',
+                name: name,
+                phone: phone,
+                timestamp: timestamp.toISOString() // ส่งเวลามาตรฐานสากล (ISO)
+            };
+
+            // ใช้วิธี "no-cors" เหมือนกัน
+            fetch(GOOGLE_SCRIPT_URL, {
+                method: 'POST',
+                mode: 'no-cors',
+                cache: 'no-cache',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload)
+            }).catch(err => {
+                console.error('Error (no-cors) logging attendance:', err);
+                // ไม่ต้องแจ้งเตือนผู้ใช้ เพราะเป็นการทำงานเบื้องหลัง
+            });
+        }
+
+
+        // --- 7. ฟังก์ชันตัวช่วย และการเริ่มระบบ ---
+
+        // ฟังก์ชันอัปเดตสถานะ (กล่องข้อความ)
+        function updateStatus(message, type) {
+            statusText.innerText = message;
+            statusBox.className = 'status-box p-4 rounded-lg text-center font-semibold mb-6 shadow-md'; // Reset
+            
+            if (type === 'loading') {
+                statusBox.classList.add('status-loading');
+            } else if (type === 'ready') {
+                statusBox.classList.add('status-ready');
+            } else if (type === 'error') {
+                statusBox.classList.add('status-error');
+            } else {
+                statusBox.classList.add('status-info');
+            }
+        }
+
+        // เพิ่ม Event Listeners
+        registerButton.addEventListener('click', handleRegistration);
+        
+        // ทำให้กด Enter ในช่องกรอกได้
+        nameInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleRegistration();
+        });
+        phoneInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleRegistration();
+        });
+
+        // เริ่มต้นแอปพลิเคชัน
+        startApp();
+
+    </script>
+</body>
+</html>
